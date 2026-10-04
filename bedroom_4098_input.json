@@ -1,5 +1,9 @@
 {
   "seed": 4098,
+  "room": {
+    "floor_size": [4.831, 3.298],
+    "floor_center": [-0.174, 0.022]
+  },
   "objects": [
     {"id": "bed", "category": "bed"},
     {"id": "nightstand_left", "category": "nightstand"},

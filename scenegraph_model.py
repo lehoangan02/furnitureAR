@@ -39,14 +39,35 @@ def _graph(data):
         subject = relation.get("subject", relation.get("source"))
         target = relation.get("object", relation.get("target"))
         predicate = relation.get("predicate", relation.get("relation", "")).strip().lower()
-        if subject not in ids or target not in ids or not predicate:
+        room_floor = data.get("room") is not None
+        valid_subject = subject in ids or (room_floor and subject == "floor")
+        valid_target = target in ids or (room_floor and target == "floor")
+        if not valid_subject or not valid_target or not predicate:
             raise ValueError(f"invalid relation: {relation}")
         relations.append({"subject": subject, "predicate": predicate, "object": target})
-    return objects, relations, data.get("seed")
+    room = data.get("room")
+    if room is not None:
+        if not isinstance(room, dict):
+            raise ValueError("room must be an object with 'floor_size' and optional 'floor_center'")
+        floor_size = room.get("floor_size")
+        floor_center = room.get("floor_center", [0.0, 0.0])
+        if not isinstance(floor_size, list) or len(floor_size) != 2:
+            raise ValueError("room.floor_size must be [length, width] in metres")
+        if not isinstance(floor_center, list) or len(floor_center) != 2:
+            raise ValueError("room.floor_center must be [x, z] in metres")
+        try:
+            floor_size = [float(value) for value in floor_size]
+            floor_center = [float(value) for value in floor_center]
+        except (TypeError, ValueError) as error:
+            raise ValueError("room.floor_size and room.floor_center must contain numbers") from error
+        if min(floor_size) <= 0:
+            raise ValueError("room.floor_size values must be positive")
+        room = {"floor_size": floor_size, "floor_center": floor_center}
+    return objects, relations, data.get("seed"), room
 
 
 class EchoSceneRunner:
-    def __init__(self, checkpoint=None, config=None, device=None, clip_features=True):
+    def __init__(self, checkpoint=None, config=None, device=None, clip_features=True, guidance=True):
         import torch
         from omegaconf import OmegaConf
 
@@ -97,8 +118,12 @@ class EchoSceneRunner:
         # For standalone inference without guidance, null is also safe.
         cfg.layout_branch.diffusion_kwargs.train_stats_file = self.normalized_file
 
-        # Disable inference guidance for standalone inference (it needs floor_plan etc.)
-        cfg.layout_branch.inference_guidance.enabled = False
+        # Collision and center-clearance guidance work from generated boxes;
+        # floor-plan-only terms remain disabled in full_mp.yaml.
+        app_guidance = app_config.get("inference_guidance", {})
+        cfg.layout_branch.inference_guidance.enabled = bool(
+            guidance and app_guidance.get("enabled", True)
+        )
 
         cfg.layout_branch.denoiser_kwargs.using_clip = clip_features
         cfg.shape_branch.vq_ckpt = str(HERE / "checkpoint/vqvae_threedfront_best.pth")
@@ -149,15 +174,26 @@ class EchoSceneRunner:
     def generate(self, data, output_path):
         from helpers.util import descale_box_params, postprocess_sincos2arctan
 
-        objects, relations, seed = _graph(data)
+        objects, relations, seed, room = _graph(data)
         if seed is not None:
             random.seed(seed)
             np.random.seed(seed)
             self.torch.manual_seed(seed)
 
-        # Build graph: user objects + _scene_ room node at the end
-        nodes = objects + [{"id": "room", "category": "_scene_"}]
+        # A room footprint recreates the fixed floor anchor available to the
+        # original dataset pipeline, without exposing a dataset record.
+        internal_floor = None
+        if room is not None and not any(item["category"] == "floor" for item in objects):
+            internal_floor = {"id": "__floor__", "category": "floor"}
+
+        nodes = objects + ([internal_floor] if internal_floor else []) + [{"id": "room", "category": "_scene_"}]
         index = {item["id"]: i for i, item in enumerate(nodes)}
+
+        def internal_id(object_id):
+            if object_id == "floor" and internal_floor is not None:
+                return internal_floor["id"]
+            return object_id
+
         unknown = sorted({item["category"] for item in objects} - set(self.class_to_id))
         if unknown:
             raise ValueError("unknown categories: " + ", ".join(unknown))
@@ -167,13 +203,31 @@ class EchoSceneRunner:
         for relation in relations:
             if relation["predicate"] not in self.relations:
                 raise ValueError(f"unknown relation: {relation['predicate']}")
-            subject = nodes[index[relation["subject"]]]["category"]
-            target = nodes[index[relation["object"]]]["category"]
-            triples.append([index[relation["subject"]], self.relations.index(relation["predicate"]), index[relation["object"]]])
+            subject_id = internal_id(relation["subject"])
+            target_id = internal_id(relation["object"])
+            subject = nodes[index[subject_id]]["category"]
+            target = nodes[index[target_id]]["category"]
+            triples.append([index[subject_id], self.relations.index(relation["predicate"]), index[target_id]])
             relation_text.append(f"{subject} {relation['predicate']} {target}")
         for item in objects:
             triples.append([index[item["id"]], 0, index["room"]])  # 0 = "in"
             relation_text.append(f"{item['category']} in room")
+
+        if internal_floor is not None:
+            floor_index = index[internal_floor["id"]]
+            triples.append([floor_index, 0, index["room"]])
+            relation_text.append("floor in room")
+            supported = {
+                (internal_id(relation["subject"]), internal_id(relation["object"]))
+                for relation in relations if relation["predicate"] == "standing on"
+            }
+            for item in objects:
+                # Lamps are often ceiling lamps in the training corpus; callers
+                # can still provide an explicit support relation for one.
+                if item["category"] in ("floor", "lamp") or (item["id"], internal_floor["id"]) in supported:
+                    continue
+                triples.append([index[item["id"]], self.relations.index("standing on"), floor_index])
+                relation_text.append(f"{item['category']} standing on floor")
 
         torch = self.torch
         obj_ids = torch.tensor([self.class_to_id[item["category"]] for item in nodes], dtype=torch.long, device=self.device)
@@ -197,8 +251,23 @@ class EchoSceneRunner:
             if node["category"] in ("_scene_", "floor"):
                 objectness_mask[i] = False
         self.model.diff.current_objectness = objectness_mask
-        # No ground-truth boxes for standalone inference
+        # Pin the synthetic floor while reverse diffusion runs. The original
+        # evaluator did this with the dataset's known floor box. Layout state
+        # is [l, h, w, x, y, z, sin(yaw), cos(yaw)].
         self.model.diff.current_gt_boxes = None
+        if internal_floor is not None:
+            from helpers.util import scale_box_params
+
+            floor_box = np.array([
+                room["floor_size"][0], 0.0, room["floor_size"][1],
+                room["floor_center"][0], 0.0, room["floor_center"][1], 0.0,
+            ], dtype=np.float32)
+            floor_box = scale_box_params(floor_box, file=self.normalized_file)
+            gt_boxes = torch.full((len(nodes), 8), -1.0, dtype=torch.float32, device=self.device)
+            gt_boxes[floor_index, :6] = torch.from_numpy(floor_box[:6]).to(self.device)
+            gt_boxes[floor_index, 6:] = torch.tensor([0.0, 1.0], device=self.device)
+            gt_boxes[index["room"], 6:] = torch.tensor([0.0, 1.0], device=self.device)
+            self.model.diff.current_gt_boxes = gt_boxes
 
         with torch.no_grad():
             result = self.model.sample_box_and_shape(
@@ -298,9 +367,11 @@ def main():
     parser.add_argument("--checkpoint", help="model checkpoint; defaults to ./checkpoint/model2050.pth")
     parser.add_argument("--config", help="application scene config; defaults to ./scene_config.json")
     parser.add_argument("--device", choices=["cpu", "cuda"])
+    parser.add_argument("--no-guidance", action="store_true",
+                        help="disable collision and clearance guidance during layout sampling")
     args = parser.parse_args()
 
-    runner = EchoSceneRunner(args.checkpoint, args.config, args.device, True)
+    runner = EchoSceneRunner(args.checkpoint, args.config, args.device, True, not args.no_guidance)
     result = runner.generate(json.loads(Path(args.input).read_text()), Path(args.output))
     Path(args.output).write_text(json.dumps(result, indent=2) + "\n")
     print(f"wrote {args.output}")

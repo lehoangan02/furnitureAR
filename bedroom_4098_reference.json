@@ -1,29 +1,32 @@
 {
   "seed": 47,
+  "room": {
+    "floor_size": [4.831, 3.298],
+    "floor_center": [-0.174, 0.022]
+  },
   "objects": [
     {"id": "1", "category": "bed"},
     {"id": "2", "category": "nightstand"},
     {"id": "3", "category": "nightstand"},
     {"id": "4", "category": "wardrobe"},
-    {"id": "5", "category": "lamp"},
-    {"id": "6", "category": "floor"}
+    {"id": "5", "category": "lamp"}
   ],
   "relations": [
     {"subject": "2", "predicate": "smaller than", "object": "4"},
     {"subject": "2", "predicate": "shorter than", "object": "4"},
     {"subject": "5", "predicate": "above", "object": "1"},
-    {"subject": "4", "predicate": "standing on", "object": "6"},
+    {"subject": "4", "predicate": "standing on", "object": "floor"},
     {"subject": "3", "predicate": "close by", "object": "1"},
     {"subject": "3", "predicate": "same super category as", "object": "4"},
     {"subject": "5", "predicate": "above", "object": "3"},
     {"subject": "5", "predicate": "behind", "object": "2"},
     {"subject": "3", "predicate": "behind", "object": "2"},
-    {"subject": "2", "predicate": "standing on", "object": "6"},
+    {"subject": "2", "predicate": "standing on", "object": "floor"},
     {"subject": "5", "predicate": "behind", "object": "4"},
     {"subject": "4", "predicate": "bigger than", "object": "5"},
     {"subject": "2", "predicate": "same material as", "object": "3"},
     {"subject": "5", "predicate": "front", "object": "3"},
-    {"subject": "3", "predicate": "standing on", "object": "6"},
+    {"subject": "3", "predicate": "standing on", "object": "floor"},
     {"subject": "4", "predicate": "same style as", "object": "2"},
     {"subject": "2", "predicate": "same style as", "object": "3"},
     {"subject": "4", "predicate": "taller than", "object": "3"},
@@ -31,7 +34,7 @@
     {"subject": "4", "predicate": "front", "object": "1"},
     {"subject": "5", "predicate": "above", "object": "2"},
     {"subject": "1", "predicate": "front", "object": "3"},
-    {"subject": "1", "predicate": "standing on", "object": "6"},
+    {"subject": "1", "predicate": "standing on", "object": "floor"},
     {"subject": "3", "predicate": "smaller than", "object": "4"},
     {"subject": "3", "predicate": "same super category as", "object": "2"},
     {"subject": "3", "predicate": "smaller than", "object": "1"},
@@ -48,7 +51,7 @@
     {"subject": "2", "predicate": "smaller than", "object": "1"},
     {"subject": "5", "predicate": "smaller than", "object": "1"},
     {"subject": "2", "predicate": "front", "object": "1"},
-    {"subject": "5", "predicate": "above", "object": "6"},
+    {"subject": "5", "predicate": "above", "object": "floor"},
     {"subject": "4", "predicate": "smaller than", "object": "1"}
   ]
 }

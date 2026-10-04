@@ -80,6 +80,7 @@ output                 Output layout JSON
 --checkpoint PATH      Model checkpoint
 --config PATH          Application scene configuration
 --device cuda|cpu      Inference device; default is CUDA when available
+--no-guidance          Disable collision and clearance guidance
 ```
 
 ## Input Format
@@ -111,6 +112,24 @@ Each relation requires:
 - `subject`: source object ID
 - `predicate`: relation listed in `scene_config.json`
 - `object`: target object ID
+
+For good physical layouts, include the room's known floor footprint. The
+runner uses it internally as a fixed floor anchor; it does not add a floor to
+the output JSON:
+
+```json
+"room": {
+  "floor_size": [4.831, 3.298],
+  "floor_center": [-0.174, 0.022]
+}
+```
+
+`floor_size` is `[length, width]` in metres and `floor_center` is `[x, z]` in
+metres. Without this optional input EchoScene still samples a scene, but it
+cannot match the original evaluator's known-room constraints.
+
+When `room` is present, relations may use the special ID `floor` even though
+`floor` is not included in `objects`; it resolves to the hidden fixed anchor.
 
 The `seed` is optional. Set it when repeatable sampling is useful.
 

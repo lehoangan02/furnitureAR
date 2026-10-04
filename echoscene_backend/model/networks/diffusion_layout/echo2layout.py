@@ -71,6 +71,13 @@ class EchoToLayout(Module):
         self.room_outer_box = data_dict.get('room_outer_box', None)
         self.objectness = data_dict.get('objectness', None)
         self.gt_boxes = data_dict.get('gt_boxes', None)
+        # Dataset anchors use yaw, but the diffusion state uses sin/cos yaw.
+        # Convert once so frozen floor/_scene_ nodes have the same width as x_t.
+        if self.gt_boxes is not None and self.gt_boxes.shape[-1] == 7:
+            from helpers.util import preprocess_angle2sincos
+            self.gt_boxes = torch.cat(
+                (self.gt_boxes[:, :6], preprocess_angle2sincos(self.gt_boxes[:, 6:7])), dim=-1
+            )
         if hasattr(self, 'df'):
             self.df.objectness = self.objectness
             self.df.gt_boxes = self.gt_boxes

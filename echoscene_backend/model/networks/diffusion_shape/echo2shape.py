@@ -2,7 +2,6 @@
 # Specifically, functions from: https://github.com/CompVis/latent-diffusion/blob/main/ldm/models/diffusion/ddpm.py
 
 import os
-import time
 from collections import OrderedDict
 from functools import partial
 from inspect import isfunction
@@ -498,12 +497,9 @@ class EchoToShape(BaseModel):
         B = c_rel.shape[0]
         shape = self.z_shape
 
-        demo_ = 0
-        torch.manual_seed(int(time.time()))
-        if demo_:
-            seed_value = int(1683052537)
-            print(seed_value)
-            torch.manual_seed(seed_value)
+        # The application runner seeds torch before sampling. Do not replace
+        # that caller-controlled seed with wall-clock time: doing so made the
+        # same input JSON produce a different furniture shape on every run.
         C, D, H, W = shape
         size = (1, C, D, H, W)
         single_noise = torch.randn(size, device=self.rel.device)
@@ -708,4 +704,3 @@ class EchoToShape(BaseModel):
         if load_opt:
             self.optimizer.load_state_dict(state_dict['opt'])
             print(colored('[*] optimizer successfully restored from: %s' % ckpt, 'blue'))
-
