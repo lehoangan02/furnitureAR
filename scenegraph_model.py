@@ -235,9 +235,10 @@ class EchoSceneRunner:
 
         # ── Compute CLIP features (matching original dataset code) ──
         if self.clip_features:
-            # Object features: CLIP text encoding of each category name
-            # The last node is _scene_ → use "room" as text (matching dataset line 400)
-            obj_texts = [item["category"] for item in objects] + ["room"]
+            # Object features must align with every node in `nodes`.
+            # The synthetic floor is a real graph node; the final _scene_ node
+            # uses "room" as text, matching the original dataset pipeline.
+            obj_texts = [item["category"] for item in nodes[:-1]] + ["room"]
             object_features = self._features(obj_texts)
             # Relation features: CLIP text encoding of "<subject_cat> <predicate> <object_cat>"
             relation_features = self._features(relation_text)
